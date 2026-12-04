@@ -286,7 +286,16 @@ describe("onboarding with owner invitation and staff email invites", () => {
     // The assigned member sees the new business straight away.
     expect((await api("GET", `/admin/businesses/${r.body.tenantId}`, { cookie: ops.cookie })).status).toBe(200);
     const team = await api("GET", `/admin/businesses/${r.body.tenantId}/team`, { cookie: admin });
+    expect(team.status, JSON.stringify(team.body)).toBe(200);
     expect(team.body.map((m: any) => m.memberId)).toContain(ops.id);
+    const scopedTeam = await api("GET", `/admin/businesses/${r.body.tenantId}/team`, { cookie: ops.cookie });
+    expect(scopedTeam.status, JSON.stringify(scopedTeam.body)).toBe(200);
+    expect(scopedTeam.body).toEqual(team.body);
+    const other = await createBusiness([{ productCode: "stay", tier: "GROWTH" }]);
+    expectError(await api("GET", `/admin/businesses/${other.tenantId}/team`, { cookie: ops.cookie }), 404);
+    const emptyTeam = await api("GET", `/admin/businesses/${other.tenantId}/team`, { cookie: admin });
+    expect(emptyTeam.status, JSON.stringify(emptyTeam.body)).toBe(200);
+    expect(emptyTeam.body).toEqual([]);
 
     // Owner accepts and lands in their workspace with every branch.
     const done = await api("POST", "/auth/link/complete", { body: { accessToken: idp.lastToken(ownerEmail), password: PASSWORD } });

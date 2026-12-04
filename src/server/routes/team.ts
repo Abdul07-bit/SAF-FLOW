@@ -421,24 +421,20 @@ route({
 
 route({
   method: "GET", path: "/admin/businesses/:id/team", tag: "saf-team", summary: "SAF Team members assigned to a business",
-  auth: { platform: "platform.business.read", target: "business" },
+  // The router verifies access to the target business before the assignment query.
+  auth: { platform: "platform.business.read", target: "business", elevated: true },
   handler: async (ctx) => {
-    // Assignments are only readable in the bypass scope; the target check above
-    // already proved the caller may see this business.
-    const { withPlatform } = await import("../db");
-    return withPlatform(async (db) => {
-      const rows = await db.staffAssignment.findMany({
-        where: { tenantId: ctx.params.id, isActive: true, revokedAt: null },
-        include: {
-          user: { select: { id: true, fullName: true, email: true, isActive: true, platformRoleRef: { select: { name: true } }, invitations: { where: { status: "PENDING" }, select: { id: true }, take: 1 } } },
-          modules: { select: { productCode: true } }, branches: { select: { branchId: true } }, permissions: { select: { permissionKey: true } },
-        },
-        orderBy: { createdAt: "asc" },
-      });
-      return rows.map((a) => ({
-        memberId: a.user.id, fullName: a.user.fullName, email: a.user.email, isActive: a.user.isActive, invitePending: a.user.invitations.length > 0, role: a.user.platformRoleRef?.name ?? null,
-        products: a.modules.map((m) => m.productCode), branchCount: a.branches.length, narrowed: a.permissions.length > 0, since: a.createdAt,
-      }));
+    const rows = await ctx.db.staffAssignment.findMany({
+      where: { tenantId: ctx.tenantId, isActive: true, revokedAt: null },
+      include: {
+        user: { select: { id: true, fullName: true, email: true, isActive: true, platformRoleRef: { select: { name: true } }, invitations: { where: { status: "PENDING" }, select: { id: true }, take: 1 } } },
+        modules: { select: { productCode: true } }, branches: { select: { branchId: true } }, permissions: { select: { permissionKey: true } },
+      },
+      orderBy: { createdAt: "asc" },
     });
+    return rows.map((a) => ({
+      memberId: a.user.id, fullName: a.user.fullName, email: a.user.email, isActive: a.user.isActive, invitePending: a.user.invitations.length > 0, role: a.user.platformRoleRef?.name ?? null,
+      products: a.modules.map((m) => m.productCode), branchCount: a.branches.length, narrowed: a.permissions.length > 0, since: a.createdAt,
+    }));
   },
 });
