@@ -239,6 +239,8 @@ const EMPLOYEE_FIELDS = {
   email: f.email("Email"),
   bloodGroup: f.select("Blood group", ["A+", "A-", "B+", "B-", "O+", "O-", "AB+", "AB-"]),
   dateOfJoining: f.date("Date of joining"),
+  shiftStart: f.time("Personal shift start"),
+  shiftEnd: f.time("Personal shift end"),
   emergencyContact: f.text("Emergency contact", { max: 100 }),
   userId: f.ref("Linked login", "/:product/staff/linkable-users", "username", { help: "Lets this person check in and out themselves." }),
   address: f.textarea("Address", { max: 300 }),
@@ -344,7 +346,7 @@ export function AttendanceScreen() {
   const [tab, setTab] = useState<"daily" | "monthly">("daily");
   return (
     <>
-      <PageHeader title="Attendance" description="Daily check-in / check-out, late arrivals and working hours." />
+      <PageHeader title="Attendance" description="Choose a date and mark or correct employee attendance manually. QR check-ins also appear here." />
       <Tabs value={tab} onChange={setTab} tabs={[{ key: "daily", label: "Daily sheet" }, { key: "monthly", label: "Monthly report" }]} />
       {tab === "daily" ? <DailyAttendance /> : <MonthlyAttendance />}
       {!p.has("staff_checkin") && <p className="mt-3 text-xs text-slate-500">Self check-in is not enabled on your plan.</p>}
@@ -355,7 +357,7 @@ export function AttendanceScreen() {
 function DailyAttendance() {
   const p = useProduct();
   const [date, setDate] = useState(todayIST());
-  const sheet = useApi<{ rows: any[]; summary: Record<string, number> }>(`${p.base}/staff/attendance?date=${date}`, { refreshMs: 30_000 });
+  const sheet = useApi<{ date: string; rows: any[]; summary: Record<string, number> }>(`${p.base}/staff/attendance?date=${date}`, { refreshMs: 30_000 });
   const [marking, setMarking] = useState<any | null>(null);
   const [, run] = useAction();
   const canScan = p.has("qr_verification") && date === todayIST();
@@ -363,7 +365,7 @@ function DailyAttendance() {
   return (
     <>
       <div className="mb-3 flex flex-wrap items-end gap-3">
-        <Field label="Date"><Input type="date" value={date} max={todayIST()} onChange={(e) => setDate(e.target.value || todayIST())} /></Field>
+        <Field label="Date"><Input type="date" value={date} max={todayIST()} onChange={(e) => { setMarking(null); setDate(e.target.value || todayIST()); }} /></Field>
         {canScan && (
           <div className="min-w-64 flex-1">
             <p className="mb-1 text-[13px] font-medium text-slate-700">Scan staff ID card to check in / out</p>
@@ -395,7 +397,7 @@ function DailyAttendance() {
                   { key: "worked", label: "Worked", align: "right", render: (r) => hours(r.record?.workedMinutes ?? 0) },
                   { key: "late", label: "Late by", align: "right", render: (r) => (r.record?.lateMinutes ? `${r.record.lateMinutes} min` : "-") },
                   { key: "st", label: "Status", render: (r) => (r.record ? <StatusBadge value={r.record.status} /> : <Badge>Not marked</Badge>) },
-                  { key: "act", label: "", align: "right", render: (r) => <Button size="sm" variant="ghost" onClick={() => setMarking(r)}>Mark</Button> },
+                  { key: "act", label: "", align: "right", render: (r) => <Button size="sm" variant="ghost" disabled={d.date !== date} onClick={() => setMarking(r)}>{r.record ? "Edit attendance" : "Mark attendance"}</Button> },
                 ]}
               />
             </Card>

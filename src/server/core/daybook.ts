@@ -98,9 +98,10 @@ export async function buildDayBook(
       addTenders(methods, o);
       discount += o.discount; tax += o.taxTotal;
       for (const i of o.items) {
-        items[i.menuItemId] ??= { name: i.name, qty: 0, revenue: 0 };
-        items[i.menuItemId].qty += i.qty;
-        items[i.menuItemId].revenue += i.unitPrice * i.qty;
+        const itemKey = i.menuItemId ?? `custom:${i.name}`;
+        items[itemKey] ??= { name: i.name, qty: 0, revenue: 0 };
+        items[itemKey].qty += i.qty;
+        items[itemKey].revenue += i.unitPrice * i.qty;
       }
     }
   } else if (product === "bill") {
@@ -118,9 +119,10 @@ export async function buildDayBook(
       addTenders(methods, s);
       discount += s.discount; tax += s.taxTotal;
       for (const i of s.items) {
-        items[i.productId] ??= { name: i.name, qty: 0, revenue: 0 };
-        items[i.productId].qty = Math.round((items[i.productId].qty + i.qty) * 1000) / 1000;
-        items[i.productId].revenue += Math.round(i.unitPrice * i.qty);
+        const itemKey = i.productId ?? `custom:${i.name}`;
+        items[itemKey] ??= { name: i.name, qty: 0, revenue: 0 };
+        items[itemKey].qty = Math.round((items[itemKey].qty + i.qty) * 1000) / 1000;
+        items[itemKey].revenue += Math.round(i.unitPrice * i.qty);
       }
     }
   } else {

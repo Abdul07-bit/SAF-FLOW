@@ -114,15 +114,25 @@ async function recalc(db: Tx, orderId: string, discount?: number) {
   const o = await db.dineOrder.findUniqueOrThrow({ where: { id: orderId }, include: { items: true } });
   const live = o.items.filter((i) => i.status !== "CANCELLED");
   const t = computeTotals(live.map((i) => ({ unitPrice: i.unitPrice, qty: i.qty, taxRate: i.taxRate })), discount ?? o.discount);
+  if (t.subtotal > 2_147_483_647 || t.total > 2_147_483_647) throw badRequest("The bill total is too large.");
   return db.dineOrder.update({ where: { id: orderId }, data: { subtotal: t.subtotal, discount: t.discount, taxTotal: t.taxTotal, total: t.total } });
 }
 
 const itemInput = z.object({ menuItemId: z.uuid(), qty: z.number().int().min(1).max(500), notes: z.string().max(140).optional() });
 
-async function priceItems(db: Tx, tenantId: string, items: z.infer<typeof itemInput>[]) {
-  const ids = [...new Set(items.map((i) => i.menuItemId))];
+const posItemInput = z.union([
+  itemInput,
+  itemInput.omit({ menuItemId: true }).extend({
+    name: z.string().trim().min(1).max(100),
+    unitPrice: z.number().int().min(0).max(100_000_000),
+  }),
+]);
+
+async function priceItems(db: Tx, tenantId: string, items: z.infer<typeof posItemInput>[]) {
+  const ids = [...new Set(items.flatMap((i) => "menuItemId" in i ? [i.menuItemId] : []))];
   const menu = await db.dineMenuItem.findMany({ where: { id: { in: ids }, tenantId, isActive: true } });
   return items.map((i) => {
+    if (!("menuItemId" in i)) return { ...i, menuItemId: null, taxRate: 0, notes: i.notes ?? null };
     const m = menu.find((x) => x.id === i.menuItemId);
     if (!m) throw badRequest("A menu item no longer exists.");
     if (!m.isAvailable) throw conflict(`${m.name} is sold out right now.`);
@@ -175,9 +185,10 @@ route({
       hourly[Math.floor(istMinutes(o.paidAt!) / 60)].sales += o.total;
       addTenders(methods, o);
       for (const i of o.items.filter((x) => x.status !== "CANCELLED")) {
-        items[i.menuItemId] ??= { name: i.name, qty: 0, revenue: 0 };
-        items[i.menuItemId].qty += i.qty;
-        items[i.menuItemId].revenue += i.unitPrice * i.qty;
+        const itemKey = i.menuItemId ?? `custom:${i.name}`;
+        items[itemKey] ??= { name: i.name, qty: 0, revenue: 0 };
+        items[itemKey].qty += i.qty;
+        items[itemKey].revenue += i.unitPrice * i.qty;
       }
     }
     const low = stock.filter((s) => s.quantity <= s.reorderLevel);
@@ -328,7 +339,7 @@ route({
     customerPhone: z.string().max(20).optional(),
     guests: z.number().int().min(1).max(100).default(1),
     notes: z.string().max(200).optional(),
-    items: z.array(itemInput).max(100).default([]),
+    items: z.array(posItemInput).max(100).default([]),
     sendToKitchen: z.boolean().default(true),
   }),
   handler: async (ctx) => {
@@ -340,6 +351,10 @@ route({
       if (!table) throw badRequest("Unknown table.");
       const existing = await ctx.db.dineOrder.findFirst({ where: { tableId: table.id, status: "OPEN" } });
       if (existing) throw new HttpError(409, "TABLE_OCCUPIED", `Table ${table.name} already has an open order.`, { orderId: existing.id });
+    }
+    if (b.items.some((item) => !("menuItemId" in item))) {
+      if (b.source !== "POS") throw badRequest("One-time items can only be added at the POS.");
+      ctx.require({ feature: "pos", permission: "pos.use" });
     }
     const lines = await priceItems(ctx.db, ctx.tenantId, b.items);
     const orderNo = await nextSeq(ctx.db, ctx.tenantId, "dine-order");
@@ -490,7 +505,7 @@ route({
     if (o.tableId) await ctx.db.dineTable.update({ where: { id: o.tableId }, data: { status: "FREE" } });
 
     // Stock: packaged products always (Basic); recipe ingredients with Growth auto-deduction.
-    const menuIds = [...new Set(live.map((i) => i.menuItemId))];
+    const menuIds = [...new Set(live.flatMap((i) => i.menuItemId ? [i.menuItemId] : []))];
     const menu = await ctx.db.dineMenuItem.findMany({ where: { id: { in: menuIds } }, include: { recipe: true } });
     const ref = `Order #${o.orderNo}`;
     const deductions = new Map<string, number>();
@@ -827,9 +842,10 @@ route({
       if (days[d]) { days[d].sales += o.total; days[d].orders++; }
       addTenders(methods, o);
       for (const i of o.items) {
-        items[i.menuItemId] ??= { name: i.name, qty: 0, revenue: 0 };
-        items[i.menuItemId].qty += i.qty;
-        items[i.menuItemId].revenue += i.unitPrice * i.qty;
+        const itemKey = i.menuItemId ?? `custom:${i.name}`;
+        items[itemKey] ??= { name: i.name, qty: 0, revenue: 0 };
+        items[itemKey].qty += i.qty;
+        items[itemKey].revenue += i.unitPrice * i.qty;
       }
     }
     const sum = (k: "subtotal" | "discount" | "taxTotal" | "total") => orders.reduce((a, o) => a + o[k], 0);
@@ -877,10 +893,11 @@ route({
         const cat = m?.category.name ?? "Other";
         category[cat] = (category[cat] ?? 0) + i.unitPrice * i.qty;
         const unitCost = m ? m.recipe.reduce((a, r) => a + r.quantity * r.stockItem.costPerUnit, 0) : 0;
-        itemPerf[i.menuItemId] ??= { name: i.name, category: cat, qty: 0, revenue: 0, foodCost: 0 };
-        itemPerf[i.menuItemId].qty += i.qty;
-        itemPerf[i.menuItemId].revenue += i.unitPrice * i.qty;
-        itemPerf[i.menuItemId].foodCost += Math.round(unitCost * i.qty);
+        const itemKey = i.menuItemId ?? `custom:${i.name}`;
+        itemPerf[itemKey] ??= { name: i.name, category: cat, qty: 0, revenue: 0, foodCost: 0 };
+        itemPerf[itemKey].qty += i.qty;
+        itemPerf[itemKey].revenue += i.unitPrice * i.qty;
+        itemPerf[itemKey].foodCost += Math.round(unitCost * i.qty);
       }
     }
     const total = orders.reduce((a, o) => a + o.total, 0);

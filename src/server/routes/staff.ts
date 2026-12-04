@@ -49,6 +49,13 @@ async function loadEmployee(ctx: Ctx, id: string) {
 // Employee database
 // ---------------------------------------------------------------------------
 
+const clockTime = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/, "Enter a valid time.");
+
+function validatePersonalShift(start?: string | null, end?: string | null) {
+  if (Boolean(start) !== Boolean(end) || (start && start === end))
+    throw badRequest("Enter distinct shift start and end times, or leave both blank.");
+}
+
 const employeeBody = z.object({
   fullName: z.string().trim().min(2).max(100),
   designation: z.string().trim().min(2).max(60),
@@ -58,6 +65,8 @@ const employeeBody = z.object({
   address: z.string().trim().max(300).nullable().optional(),
   bloodGroup: z.string().trim().max(5).nullable().optional(),
   emergencyContact: z.string().trim().max(100).nullable().optional(),
+  shiftStart: clockTime.nullable().optional(),
+  shiftEnd: clockTime.nullable().optional(),
   dateOfJoining: isoDate.nullable().optional(),
   userId: z.uuid().nullable().optional(),
   employeeCode: z.string().trim().max(20).optional(),
@@ -101,6 +110,7 @@ route({
 route({
   method: "POST", path: "/:product/staff/employees", tag: "staff", summary: "Add an employee", auth: EMP_WRITE, body: employeeBody,
   handler: async (ctx) => {
+    validatePersonalShift(ctx.body.shiftStart, ctx.body.shiftEnd);
     await checkLinkableUser(ctx, ctx.body.userId);
     const seq = await nextSeq(ctx.db, ctx.tenantId, "employee");
     const code = ctx.body.employeeCode || `${ctx.user.tenantCode}-E${String(seq).padStart(4, "0")}`;
@@ -123,6 +133,7 @@ route({
   handler: async (ctx) => {
     const e = await loadEmployee(ctx, ctx.params.id);
     await checkLinkableUser(ctx, ctx.body.userId, e.id);
+    validatePersonalShift(ctx.body.shiftStart === undefined ? e.shiftStart : ctx.body.shiftStart, ctx.body.shiftEnd === undefined ? e.shiftEnd : ctx.body.shiftEnd);
     const { dateOfJoining, ...rest } = ctx.body;
     const row = await ctx.db.employeeProfile.update({
       where: { id: e.id },
@@ -223,16 +234,37 @@ route({
 // Attendance
 // ---------------------------------------------------------------------------
 
+function personalShift(employee: { shiftStart: string | null; shiftEnd: string | null } | null) {
+  if (!employee?.shiftStart || !employee.shiftEnd) return null;
+  return { id: null, name: "Personal shift", startTime: employee.shiftStart, endTime: employee.shiftEnd, graceMinutes: 10 };
+}
+
 async function shiftFor(db: Tx, employeeId: string, date: ISODate) {
   const a = await db.shiftAssignment.findUnique({ where: { employeeId_date: { employeeId, date: dateOnly(date) } }, include: { shift: true } });
-  return a?.shift ?? null;
+  if (a) return a.shift;
+  return personalShift(await db.employeeProfile.findUnique({ where: { id: employeeId }, select: { shiftStart: true, shiftEnd: true } }));
 }
 
 /** Check-in/out shared by self-service, QR scan and manager actions. */
 async function checkInOut(ctx: Ctx, employeeId: string, action: "in" | "out" | "auto", source: "SELF" | "QR" | "MANAGER" | "SCAN", branchId?: string) {
   const now = new Date();
   const date = istDate(now);
-  const existing = await ctx.db.staffAttendance.findUnique({ where: { employeeId_date: { employeeId, date: dateOnly(date) } } });
+  let existing = await ctx.db.staffAttendance.findUnique({ where: { employeeId_date: { employeeId, date: dateOnly(date) } } });
+  if (action !== "in" && !existing?.checkInAt) {
+    const yesterday = addDays(date, -1);
+    const overnight = await ctx.db.staffAttendance.findFirst({
+      where: {
+        employeeId, date: dateOnly(yesterday), productCode: ctx.product,
+        branchId: branchId || ctx.branchId || null, checkInAt: { not: null }, checkOutAt: null,
+      },
+    });
+    if (overnight) {
+      const shift = await shiftFor(ctx.db, employeeId, yesterday);
+      if (shift && shift.endTime < shift.startTime && istMinutes(now) <= hhmmToMinutes(shift.endTime) + shift.graceMinutes) {
+        existing = overnight;
+      }
+    }
+  }
   const mode = action === "auto" ? (existing?.checkInAt && !existing.checkOutAt ? "out" : "in") : action;
 
   if (mode === "in") {
@@ -350,7 +382,7 @@ route({
     ]);
     const rows = emps.map((e) => ({
       employee: { id: e.id, fullName: e.fullName, employeeCode: e.employeeCode, designation: e.designation, photoUrl: fileUrl(e.photoKey) },
-      shift: assigns.find((a) => a.employeeId === e.id)?.shift ?? null,
+      shift: assigns.find((a) => a.employeeId === e.id)?.shift ?? personalShift(e),
       record: records.find((r) => r.employeeId === e.id) ?? null,
     }));
     const count = (s: string) => rows.filter((r) => r.record?.status === s).length;
@@ -369,17 +401,22 @@ route({
   body: z.object({
     employeeId: z.uuid(), date: isoDate,
     status: z.enum(["PRESENT", "LATE", "HALF_DAY", "ABSENT", "ON_LEAVE"]),
-    checkIn: z.string().regex(/^\d{2}:\d{2}$/).nullable().optional(),
-    checkOut: z.string().regex(/^\d{2}:\d{2}$/).nullable().optional(),
+    checkIn: clockTime.nullable().optional(),
+    checkOut: clockTime.nullable().optional(),
     notes: z.string().max(200).optional(),
   }),
   handler: async (ctx) => {
     const emp = await loadEmployee(ctx, ctx.body.employeeId);
     const at = (hhmm?: string | null) => (hhmm ? new Date(startOfDayIST(ctx.body.date).getTime() + hhmmToMinutes(hhmm) * 60_000) : null);
     const checkInAt = at(ctx.body.checkIn);
+    if (ctx.body.date > todayIST()) throw badRequest("Choose today or an earlier attendance date.");
     const checkOutAt = at(ctx.body.checkOut);
-    if (checkInAt && checkOutAt && checkOutAt < checkInAt) throw badRequest("Check-out must be after check-in.");
     const shift = await shiftFor(ctx.db, emp.id, ctx.body.date);
+    if (checkOutAt && !checkInAt) throw badRequest("Enter the check-in time before adding a check-out time.");
+    if (checkInAt && checkOutAt && checkOutAt < checkInAt) {
+      if (!shift || shift.endTime >= shift.startTime) throw badRequest("Check-out must be after check-in.");
+      checkOutAt.setTime(checkOutAt.getTime() + 86_400_000);
+    }
     const lateMinutes = shift && checkInAt ? Math.max(0, istMinutes(checkInAt) - hhmmToMinutes(shift.startTime)) : 0;
     const data = {
       status: ctx.body.status, checkInAt, checkOutAt, notes: ctx.body.notes ?? null, source: "MANAGER",

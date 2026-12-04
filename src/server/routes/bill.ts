@@ -11,6 +11,7 @@ import { route, type Ctx } from "../http/router";
 import { registerCrud } from "../http/crud";
 import { badRequest, conflict, HttpError, notFound } from "../http/errors";
 import { nextSeq, withPlatform, withTenant, type Tx } from "../db";
+import { whatsappLink } from "../core/notify";
 import { token } from "../core/ids";
 import { getBusinessHours, getProductSettings } from "../core/settings";
 import { fileUrl } from "../core/storage";
@@ -128,9 +129,10 @@ route({
       addTenders(methods, s);
       hourly[Math.floor(istMinutes(s.createdAt) / 60)].sales += s.total;
       for (const i of s.items) {
-        top[i.productId] ??= { name: i.name, qty: 0, revenue: 0 };
-        top[i.productId].qty += i.qty;
-        top[i.productId].revenue += Math.round(i.unitPrice * i.qty);
+        const itemKey = i.productId ?? `custom:${i.name}`;
+        top[itemKey] ??= { name: i.name, qty: 0, revenue: 0 };
+        top[itemKey].qty += i.qty;
+        top[itemKey].revenue += Math.round(i.unitPrice * i.qty);
         margin += Math.round((i.unitPrice - i.costPrice) * i.qty) - i.discount;
       }
     }
@@ -185,20 +187,23 @@ route({
   method: "POST", path: "/bill/sales", tag: "bill", summary: "Complete a POS sale (prices and stock are verified server-side)",
   auth: { product: "bill", feature: "pos", permission: "pos.use" },
   body: z.object({
-    items: z.array(z.object({ productId: z.uuid(), qty: z.number().positive().max(100000), discount: z.number().int().min(0).default(0) })).min(1).max(300),
+    items: z.array(z.union([
+      z.strictObject({ productId: z.uuid(), qty: z.number().min(0.001).max(100000), discount: z.number().int().min(0).default(0) }),
+      z.strictObject({ name: z.string().trim().min(1).max(100), unitPrice: z.number().int().min(0).max(100_000_000), qty: z.number().min(0.001).max(100000), discount: z.number().int().min(0).default(0) }),
+    ])).min(1).max(300),
     discount: z.number().int().min(0).default(0),
     paymentMethod: TENDER,
     /** Required when paymentMethod = SPLIT; the parts must add up to the bill total. */
     split: splitPartsSchema.optional(),
     amountPaid: z.number().int().min(0).optional(),
     customerId: z.uuid().optional(),
-    customer: z.object({ name: z.string().trim().min(1).max(100), phone: z.string().trim().regex(/^[+\d][\d\s-]{6,18}$/) }).optional(),
+    customer: z.object({ name: z.string().trim().min(1).max(100), phone: z.string().trim().regex(/^[+\d][\d\s-]{6,18}$/), whatsappOffers: z.literal(true).optional() }).optional(),
     counterId: z.uuid().optional(),
   }),
   handler: async (ctx) => {
     const b = ctx.body;
     const settings = await getProductSettings(ctx.db, ctx.tenantId, "bill");
-    const ids = [...new Set(b.items.map((i) => i.productId))];
+    const ids = [...new Set(b.items.flatMap((i) => "productId" in i ? [i.productId] : []))];
     const products = await ctx.db.billProduct.findMany({ where: { id: { in: ids }, tenantId: ctx.tenantId, isActive: true } });
     if (products.length !== ids.length) throw badRequest("One or more products are unavailable.");
 
@@ -218,16 +223,19 @@ route({
       ctx.require({ feature: "customers", permission: "customers.manage" });
       const c = await ctx.db.billCustomer.upsert({
         where: { tenantId_phone: { tenantId: ctx.tenantId, phone: b.customer.phone } },
-        create: { tenantId: ctx.tenantId, ...b.customer }, update: {},
+        create: { tenantId: ctx.tenantId, ...b.customer }, update: { whatsappOffers: b.customer.whatsappOffers },
       });
       customerId = c.id;
     }
 
     const lines = b.items.map((i) => {
-      const p = products.find((x) => x.id === i.productId)!;
+      const p = "productId" in i
+        ? products.find((x) => x.id === i.productId)!
+        : { id: null, name: i.name, price: i.unitPrice, barcode: null, costPrice: 0, taxRate: 0 };
       return { p, qty: round3(i.qty), discount: i.discount };
     });
     const totals = computeTotals(lines.map((l) => ({ unitPrice: l.p.price, qty: l.qty, taxRate: l.p.taxRate, discount: l.discount })), b.discount);
+    if (totals.subtotal > 2_147_483_647 || totals.total > 2_147_483_647) throw badRequest("The bill total is too large.");
     let split: { method: string; amount: number }[] | null = null;
     if (b.paymentMethod === "SPLIT") {
       if (!b.split) throw badRequest("Enter the amount paid by each method for a split payment.");
@@ -258,8 +266,10 @@ route({
         },
       },
     });
-    for (const l of lines)
+    for (const l of lines) {
+      if (!l.p.id) continue;
       await moveBillStock(ctx.db, ctx.tenantId, l.p.id, ctx.branchId, -l.qty, "SALE", { reference: sale.invoiceNo, userId: ctx.user.id, allowNegative: settings.allowNegativeStock });
+    }
     await ctx.audit("bill.sale.create", { type: "bill_sale", id: sale.id }, { invoiceNo: sale.invoiceNo, total: sale.total, method: sale.paymentMethod, ...(split ? { split } : {}) });
     ctx.status = 201;
     const full = await ctx.db.billSale.findUniqueOrThrow({ where: { id: sale.id }, include: saleInclude });
@@ -307,8 +317,10 @@ route({
     if (!s) throw notFound("Sale");
     if (s.status === "VOID") throw conflict("Sale is already void.");
     await ctx.db.billSale.update({ where: { id: s.id }, data: { status: "VOID", voidReason: ctx.body.reason } });
-    for (const i of s.items)
+    for (const i of s.items) {
+      if (!i.productId) continue;
       await moveBillStock(ctx.db, ctx.tenantId, i.productId, s.branchId, i.qty, "VOID", { reference: s.invoiceNo, reason: ctx.body.reason, userId: ctx.user.id });
+    }
     await ctx.audit("bill.sale.void", { type: "bill_sale", id: s.id }, { invoiceNo: s.invoiceNo, reason: ctx.body.reason, total: s.total });
     return { ok: true };
   },
@@ -322,7 +334,14 @@ route({
     if (!c) throw notFound("Customer");
     const sales = await ctx.db.billSale.findMany({ where: { customerId: c.id, status: "COMPLETED" }, orderBy: { createdAt: "desc" }, take: 100 });
     const credit = sales.filter((s) => s.paymentMethod === "CREDIT").reduce((a, s) => a + s.total, 0);
-    return { customer: c, sales, lifetimeValue: sales.reduce((a, s) => a + s.total, 0), visits: sales.length, creditOutstanding: credit };
+    const totals = await ctx.db.billSale.aggregate({
+      where: { customerId: c.id, status: "COMPLETED" }, _count: true, _sum: { total: true },
+    });
+    return {
+      customer: c, sales, lifetimeValue: totals._sum.total ?? 0, visits: totals._count,
+      loyaltyPoints: totals._count, creditOutstanding: credit,
+      promotionUrl: c.whatsappOffers ? whatsappLink(c.phone, `Hi ${c.name}, you have ${totals._count} loyalty points with us.`) : null,
+    };
   },
 });
 
@@ -575,10 +594,11 @@ route({
       if (days[d]) { days[d].sales += s.total; days[d].bills++; }
       addTenders(methods, s);
       for (const i of s.items) {
-        top[i.productId] ??= { name: i.name, qty: 0, revenue: 0 };
-        top[i.productId].qty = round3(top[i.productId].qty + i.qty);
-        top[i.productId].revenue += Math.round(i.unitPrice * i.qty);
-        const c = i.product.category?.name ?? "Uncategorised";
+        const itemKey = i.productId ?? `custom:${i.name}`;
+        top[itemKey] ??= { name: i.name, qty: 0, revenue: 0 };
+        top[itemKey].qty = round3(top[itemKey].qty + i.qty);
+        top[itemKey].revenue += Math.round(i.unitPrice * i.qty);
+        const c = i.product?.category?.name ?? "Uncategorised";
         cats[c] = (cats[c] ?? 0) + Math.round(i.unitPrice * i.qty);
       }
     }
@@ -627,7 +647,7 @@ route({
         const r = Math.round(i.unitPrice * i.qty) - i.discount;
         const c = Math.round(i.costPrice * i.qty);
         revenue += r; cost += c;
-        const cat = i.product.category?.name ?? "Uncategorised";
+        const cat = i.product?.category?.name ?? "Uncategorised";
         catMargin[cat] ??= { name: cat, revenue: 0, cost: 0 };
         catMargin[cat].revenue += r; catMargin[cat].cost += c;
       }

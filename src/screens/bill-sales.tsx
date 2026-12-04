@@ -9,6 +9,7 @@ import { humanize } from "@/shared/fields";
 import { billCustomers } from "@/shared/resources";
 import { BarList, ChartCard, ColumnChart, fmtCompactINR, KpiRow, StatTile } from "@/components/charts";
 import { ResourcePage } from "@/components/forms";
+import { CustomPosItem } from "@/components/custom-pos-item";
 import { useProduct } from "@/components/product-context";
 import { ShopUpiQr } from "@/components/shop-upi";
 import { RangePicker, useRange } from "@/components/range";
@@ -73,6 +74,7 @@ export function BillDashboard() {
 
 interface PosLine {
   productId: string;
+  custom?: boolean;
   name: string;
   unitPrice: number;
   taxRate: number;
@@ -91,6 +93,7 @@ export function BillPos() {
   const [counterId, setCounter] = useState("");
   const [phone, setPhone] = useState("");
   const [custName, setCustName] = useState("");
+  const [whatsappOffers, setWhatsappOffers] = useState(false);
   const [method, setMethod] = useState("CASH");
   const [discount, setDiscount] = useState("");
   const [received, setReceived] = useState("");
@@ -128,18 +131,19 @@ export function BillPos() {
   const canSaveCustomer = p.has("customers") && p.can("customers.manage");
 
   const complete = () => run(async () => {
-    if (method === "CREDIT" && !wantsCustomer) throw new Error("Enter the customer's phone number for a credit sale.");
+    if (phone.trim() && !wantsCustomer) throw new Error("Enter a valid customer phone number or leave the field blank.");
+    if (method === "CREDIT" && (!wantsCustomer || !canSaveCustomer)) throw new Error("A credit sale requires a saved customer.");
     const sale = await api<any>("/bill/sales", {
       body: {
-        items: lines.map((l) => ({ productId: l.productId, qty: l.qty })), discount: rupeesToPaise(discount || 0), paymentMethod: method,
+        items: lines.map((l) => l.custom ? { name: l.name, unitPrice: l.unitPrice, qty: l.qty } : { productId: l.productId, qty: l.qty }), discount: rupeesToPaise(discount || 0), paymentMethod: method,
         ...(isSplit ? { split: parts } : {}),
         ...(takesCash && received ? { amountPaid: paid } : {}),
-        ...(wantsCustomer && canSaveCustomer ? { customer: { name: custName.trim() || "Customer", phone: phone.trim() } } : {}),
+        ...(wantsCustomer && canSaveCustomer ? { customer: { name: custName.trim() || "Customer", phone: phone.trim(), whatsappOffers: whatsappOffers ? true : undefined } } : {}),
         ...(counterId ? { counterId } : {}),
       },
     });
     setDone(sale);
-    setLines([]); setDiscount(""); setReceived(""); setSplit(newSplit()); setMethod("CASH"); setPhone(""); setCustName(""); setQ("");
+    setLines([]); setDiscount(""); setReceived(""); setSplit(newSplit()); setMethod("CASH"); setPhone(""); setCustName(""); setWhatsappOffers(false); setQ("");
   });
 
   return (
@@ -175,6 +179,9 @@ export function BillPos() {
               </ul>
             )}
           </Card>
+          <CustomPosItem onAdd={(name, unitPrice) => setLines((current) => [
+            ...current, { productId: crypto.randomUUID(), custom: true, name, unitPrice, qty: 1, stock: Infinity, taxRate: 0, unit: "item" },
+          ])} />
           <Card pad={false} title={`Bill items (${lines.length})`} actions={lines.length ? <Button size="sm" variant="ghost" onClick={() => setLines([])}>Clear</Button> : undefined}>
             <DataTable rows={lines} rowKey={(l) => l.productId} empty={<Empty title="No items yet" hint="Scan a barcode to start the bill." />}
               columns={[
@@ -213,8 +220,9 @@ export function BillPos() {
             {takesCash && change > 0 && <p className="col-span-2 rounded-lg bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-900">Return change: {formatINR(change)}</p>}
             {method === "UPI" && lines.length > 0 && <div className="col-span-2"><ShopUpiQr base={p.base} amount={t.total} /></div>}
             {isSplit && splitUpi > 0 && lines.length > 0 && <div className="col-span-2"><ShopUpiQr base={p.base} amount={splitUpi} /></div>}
-            <Field label="Customer phone"><Input type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="Optional" /></Field>
-            <Field label="Customer name"><Input value={custName} onChange={(e) => setCustName(e.target.value)} placeholder="Optional" /></Field>
+            {canSaveCustomer && <Field label="Customer phone"><Input type="tel" value={phone} onChange={(e) => { setPhone(e.target.value); setWhatsappOffers(false); }} placeholder="Optional" /></Field>}
+            {canSaveCustomer && <Field label="Customer name"><Input value={custName} onChange={(e) => setCustName(e.target.value)} placeholder="Optional" /></Field>}
+            {canSaveCustomer && wantsCustomer && <label className="col-span-2 flex items-center gap-2 text-sm"><input type="checkbox" checked={whatsappOffers} onChange={(e) => setWhatsappOffers(e.target.checked)} /> Customer agreed to WhatsApp offers</label>}
             {(counters.data?.items.length ?? 0) > 1 && (
               <Field label="Counter" className="col-span-2"><Select value={counterId} onChange={(e) => setCounter(e.target.value)}><option value="">Not set</option>{counters.data!.items.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Select></Field>
             )}
@@ -350,11 +358,13 @@ function CustomerHistory({ customer, onClose }: { customer: any; onClose: () => 
       <Loadable state={h}>
         {(d) => (
           <>
-            <KpiRow cols={3}>
+            <KpiRow cols={4}>
               <StatTile label="Lifetime purchases" value={formatINR(d.lifetimeValue, { whole: true })} />
               <StatTile label="Visits" value={d.visits} />
+              <StatTile label="Loyalty points" value={d.loyaltyPoints} />
               <StatTile label="Bought on credit" value={formatINR(d.creditOutstanding, { whole: true })} tone={d.creditOutstanding ? "warn" : undefined} />
             </KpiRow>
+            {d.promotionUrl && <a className="mb-3 inline-block text-sm font-medium text-brand underline" href={d.promotionUrl} target="_blank" rel="noreferrer">Draft WhatsApp promotion</a>}
             <DataTable dense rows={d.sales} rowKey={(r: any) => r.id} empty={<Empty title="No purchases yet" />}
               columns={[
                 { key: "i", label: "Invoice", render: (r: any) => <a className="font-mono text-[13px] text-brand underline" href={`/invoice/bill/${r.publicToken}`} target="_blank" rel="noreferrer">{r.invoiceNo}</a> },

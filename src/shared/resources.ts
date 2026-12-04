@@ -260,6 +260,7 @@ export const billCustomers: ResourceDef = {
     phone: f.phone("Phone", { required: true }),
     email: f.email("Email"),
     gstin: f.text("GSTIN", { max: 20 }),
+    whatsappOffers: f.bool("Customer agreed to WhatsApp offers"),
     address: f.textarea("Address", { max: 300 }),
     notes: f.textarea("Notes", { max: 300 }),
   },

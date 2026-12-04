@@ -850,6 +850,8 @@ model EmployeeProfile {
   address          String?
   bloodGroup       String?        @map("blood_group")
   emergencyContact String?        @map("emergency_contact")
+  shiftStart       String?        @map("shift_start")
+  shiftEnd         String?        @map("shift_end")
   dateOfJoining    DateTime?      @map("date_of_joining") @db.Date
   photoKey         String?        @map("photo_key")
   productCodes     String[]       @map("product_codes")
@@ -1072,7 +1074,7 @@ model DineOrderItem {
   id         String         @id @default(uuid()) @db.Uuid
   tenantId   String         @map("tenant_id") @db.Uuid
   orderId    String         @map("order_id") @db.Uuid
-  menuItemId String         @map("menu_item_id") @db.Uuid
+  menuItemId String?        @map("menu_item_id") @db.Uuid
   kotId      String?        @map("kot_id") @db.Uuid
   name       String
   unitPrice  Int            @map("unit_price")
@@ -1084,7 +1086,7 @@ model DineOrderItem {
 
   tenant   Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   order    DineOrder         @relation(fields: [orderId], references: [id], onDelete: Cascade)
-  menuItem DineMenuItem      @relation(fields: [menuItemId], references: [id])
+  menuItem DineMenuItem?     @relation(fields: [menuItemId], references: [id], onDelete: Restrict)
   kot      DineKitchenOrder? @relation(fields: [kotId], references: [id], onDelete: SetNull)
 
   @@index([orderId])
@@ -1899,6 +1901,7 @@ model BillCustomer {
   email     String?
   address   String?
   gstin     String?
+  whatsappOffers Boolean @default(false) @map("whatsapp_offers")
   notes     String?
   createdAt DateTime @default(now()) @map("created_at")
 
@@ -1970,7 +1973,7 @@ model BillSaleItem {
   id        String  @id @default(uuid()) @db.Uuid
   tenantId  String  @map("tenant_id") @db.Uuid
   saleId    String  @map("sale_id") @db.Uuid
-  productId String  @map("product_id") @db.Uuid
+  productId String? @map("product_id") @db.Uuid
   name      String
   barcode   String?
   qty       Float
@@ -1982,7 +1985,7 @@ model BillSaleItem {
 
   tenant  Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   sale    BillSale    @relation(fields: [saleId], references: [id], onDelete: Cascade)
-  product BillProduct @relation(fields: [productId], references: [id])
+  product BillProduct? @relation(fields: [productId], references: [id], onDelete: Restrict)
 
   @@index([saleId])
   @@map("bill_sale_items")

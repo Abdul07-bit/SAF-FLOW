@@ -7,6 +7,7 @@ import { computeTotals, formatINR, rupeesToPaise } from "@/lib/money";
 import { api, qs, useApi } from "@/lib/client";
 import { humanize } from "@/shared/fields";
 import { BarList, ChartCard, ColumnChart, fmtCompactINR, KpiRow, StatTile } from "@/components/charts";
+import { CustomPosItem } from "@/components/custom-pos-item";
 import { useProduct } from "@/components/product-context";
 import { ShopUpiQr } from "@/components/shop-upi";
 import { Badge, Button, Card, DataTable, Empty, Field, Input, Loadable, Modal, Notice, PageHeader, Select, StatusBadge, toast, useAction, cx } from "@/components/ui";
@@ -81,6 +82,7 @@ export function DineDashboard() {
 
 export interface CartLine {
   menuItemId: string;
+  custom?: boolean;
   name: string;
   unitPrice: number;
   taxRate: number;
@@ -90,8 +92,11 @@ export interface CartLine {
 export function useCart() {
   const [lines, setLines] = useState<CartLine[]>([]);
   const add = (m: any) => setLines((ls) => (ls.some((l) => l.menuItemId === m.id) ? ls.map((l) => (l.menuItemId === m.id ? { ...l, qty: l.qty + 1 } : l)) : [...ls, { menuItemId: m.id, name: m.name, unitPrice: m.price, taxRate: m.taxRate, qty: 1 }]));
+  const addCustom = (name: string, unitPrice: number) => setLines((current) => [
+    ...current, { menuItemId: crypto.randomUUID(), custom: true, name, unitPrice, taxRate: 0, qty: 1 },
+  ]);
   const bump = (id: string, by: number) => setLines((ls) => ls.flatMap((l) => (l.menuItemId !== id ? [l] : l.qty + by <= 0 ? [] : [{ ...l, qty: l.qty + by }])));
-  return { lines, add, bump, clear: () => setLines([]), wire: lines.map((l) => ({ menuItemId: l.menuItemId, qty: l.qty })) };
+  return { lines, add, addCustom, bump, clear: () => setLines([]), wire: lines.map((l) => l.custom ? { name: l.name, unitPrice: l.unitPrice, qty: l.qty } : { menuItemId: l.menuItemId, qty: l.qty }) };
 }
 
 function VegMark({ veg }: { veg: boolean }) {
@@ -335,7 +340,10 @@ export function DinePos() {
     <>
       <PageHeader title="POS billing" description="Quick counter billing. Items go to the kitchen display as soon as the order is placed." />
       <div className="grid gap-4 lg:grid-cols-[1fr_22rem]">
-        <Card><MenuPicker onAdd={cart.add} counts={Object.fromEntries(cart.lines.map((l) => [l.menuItemId, l.qty]))} /></Card>
+        <div className="space-y-4">
+          <Card><MenuPicker onAdd={cart.add} counts={Object.fromEntries(cart.lines.map((l) => [l.menuItemId, l.qty]))} /></Card>
+          <CustomPosItem onAdd={cart.addCustom} />
+        </div>
         <div ref={billRef} className="scroll-mt-20 lg:sticky lg:top-20 lg:self-start">
         <Card title="Current bill">
           <div className="grid grid-cols-2 gap-2">
