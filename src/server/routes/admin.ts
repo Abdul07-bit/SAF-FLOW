@@ -177,7 +177,7 @@ route({
 
 route({
   method: "GET", path: "/admin/businesses/:id", tag: "admin", summary: "Business detail", auth: { platform: "platform.business.read", target: "business" },
-  handler: async ({ db, params }) => {
+  handler: async ({ db, params, platform }) => {
     const t = await db.tenant.findUnique({
       where: { id: params.id },
       include: {
@@ -199,6 +199,7 @@ route({
     ]);
     return {
       id: t.id, code: t.code, status: t.status, suspendedReason: t.suspendedReason, createdAt: t.createdAt,
+      canDelete: platform.isSuperAdmin && t.status === "SUSPENDED",
       business: t.business ? { ...t.business, logoUrl: fileUrl(t.business.logoKey), upiQrUrl: fileUrl(t.business.upiQrKey) } : null,
       branches: t.branches,
       subscriptions: t.subscriptions.map((s) => ({
@@ -249,6 +250,29 @@ route({
       for (const u of users) await revokeUserSessions(db, u.id);
     }
     await audit(body.status === "SUSPENDED" ? "admin.business.suspend" : "admin.business.activate", { type: "tenant", id: t.id, tenantId: t.id }, { reason: body.reason, by: user.username });
+    return { ok: true };
+  },
+});
+
+route({
+  method: "DELETE", path: "/admin/businesses/:id", tag: "admin",
+  summary: "Permanently delete a suspended business", auth: { platform: "platform.business.suspend", target: "business" },
+  stepUp: true,
+  body: z.object({ code: z.string().trim().min(1).max(100) }),
+  handler: async ({ db, tenantId, body, platform, audit }) => {
+    if (!platform.isSuperAdmin) throw forbidden("SUPER_ADMIN_REQUIRED", "Only a Super Admin can delete a business.");
+
+    // Lock the tenant before checking its status so activation and deletion cannot race.
+    const [tenant] = await db.$queryRaw<{ code: string; status: string }[]>`
+      SELECT code, status FROM tenants WHERE id = ${tenantId}::uuid FOR UPDATE
+    `;
+    if (!tenant) throw notFound("Business");
+    if (tenant.status !== "SUSPENDED") throw conflict("Suspend the business before deleting it.");
+    if (body.code !== tenant.code) throw badRequest("Enter the business code exactly as shown.");
+
+    await db.tenant.delete({ where: { id: tenantId } });
+
+    await audit("admin.business.delete", { type: "tenant", id: tenantId, tenantId }, { code: tenant.code });
     return { ok: true };
   },
 });
@@ -910,10 +934,13 @@ route({
       ...(query.from || query.to ? { createdAt: { ...(query.from ? { gte: startOfDayIST(query.from) } : {}), ...(query.to ? { lte: endOfDayIST(query.to) } : {}) } } : {}),
     };
     const [items, total] = await Promise.all([
-      db.auditLog.findMany({ where, orderBy: { createdAt: "desc" }, skip: (query.page - 1) * query.pageSize, take: query.pageSize, include: { tenant: { select: { code: true } } } }),
+      db.auditLog.findMany({ where, orderBy: { createdAt: "desc" }, skip: (query.page - 1) * query.pageSize, take: query.pageSize }),
       db.auditLog.count({ where }),
     ]);
-    return { items: items.map((a) => ({ ...a, tenantCode: a.tenant?.code ?? null, tenant: undefined })), total };
+    const tenantIds = [...new Set(items.flatMap((entry) => entry.tenantId ? [entry.tenantId] : []))];
+    const tenants = await db.tenant.findMany({ where: { id: { in: tenantIds } }, select: { id: true, code: true } });
+    const codes = new Map(tenants.map((tenant) => [tenant.id, tenant.code]));
+    return { items: items.map((entry) => ({ ...entry, tenantCode: codes.get(entry.tenantId ?? "") ?? null })), total };
   },
 });
 

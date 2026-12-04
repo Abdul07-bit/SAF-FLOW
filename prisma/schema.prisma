@@ -274,7 +274,6 @@ model Tenant {
   notifications       Notification[]
   supportTickets      SupportTicket[]
   supportMessages     SupportMessage[]
-  auditLogs           AuditLog[]
   docSequences        DocSequence[]
   employees           EmployeeProfile[]
   shifts              StaffShift[]
@@ -710,8 +709,6 @@ model AuditLog {
   meta        Json?
   createdAt   DateTime @default(now()) @map("created_at")
 
-  tenant Tenant? @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-
   @@index([tenantId, createdAt])
   @@index([createdAt])
   @@map("audit_logs")
@@ -1011,7 +1008,7 @@ model DineMenuItem {
   updatedAt   DateTime @updatedAt @map("updated_at")
 
   tenant     Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  category   DineMenuCategory @relation(fields: [categoryId], references: [id])
+  category   DineMenuCategory @relation(fields: [categoryId], references: [id], onDelete: NoAction)
   stockItem  DineStockItem?   @relation("ProductStock", fields: [stockItemId], references: [id], onDelete: SetNull)
   recipe     DineRecipeItem[]
   orderItems DineOrderItem[]
@@ -1086,7 +1083,7 @@ model DineOrderItem {
 
   tenant   Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   order    DineOrder         @relation(fields: [orderId], references: [id], onDelete: Cascade)
-  menuItem DineMenuItem?     @relation(fields: [menuItemId], references: [id], onDelete: Restrict)
+  menuItem DineMenuItem?     @relation(fields: [menuItemId], references: [id], onDelete: NoAction)
   kot      DineKitchenOrder? @relation(fields: [kotId], references: [id], onDelete: SetNull)
 
   @@index([orderId])
@@ -1228,7 +1225,7 @@ model DinePurchase {
   createdById String?        @map("created_by_id") @db.Uuid
 
   tenant      Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  supplier    DineSupplier       @relation(fields: [supplierId], references: [id])
+  supplier    DineSupplier       @relation(fields: [supplierId], references: [id], onDelete: NoAction)
   items       DinePurchaseItem[]
   payableBill SupplierPurchase?
 
@@ -1246,7 +1243,7 @@ model DinePurchaseItem {
 
   tenant    Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   purchase  DinePurchase  @relation(fields: [purchaseId], references: [id], onDelete: Cascade)
-  stockItem DineStockItem @relation(fields: [stockItemId], references: [id])
+  stockItem DineStockItem @relation(fields: [stockItemId], references: [id], onDelete: NoAction)
 
   @@map("dine_purchase_items")
 }
@@ -1304,7 +1301,7 @@ model SupplierPurchase {
   cancelReason   String?   @map("cancel_reason")
 
   tenant         Tenant                      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  supplier       DineSupplier                @relation(fields: [supplierId], references: [id])
+  supplier       DineSupplier                @relation(fields: [supplierId], references: [id], onDelete: NoAction)
   dinePurchase   DinePurchase?               @relation(fields: [dinePurchaseId], references: [id])
   items          SupplierPurchaseItem[]
   allocations    SupplierPaymentAllocation[]
@@ -1372,7 +1369,7 @@ model SupplierPayment {
   reverseReason    String?   @map("reverse_reason")
 
   tenant         Tenant                      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  supplier       DineSupplier                @relation(fields: [supplierId], references: [id])
+  supplier       DineSupplier                @relation(fields: [supplierId], references: [id], onDelete: NoAction)
   sourcePurchase SupplierPurchase?           @relation("PaidAtPurchase", fields: [sourcePurchaseId], references: [id])
   allocations    SupplierPaymentAllocation[]
   ledger         SupplierLedgerEntry[]
@@ -1410,7 +1407,7 @@ model SupplierCreditAdjustment {
   reverseReason  String?   @map("reverse_reason")
 
   tenant      Tenant                      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  supplier    DineSupplier                @relation(fields: [supplierId], references: [id])
+  supplier    DineSupplier                @relation(fields: [supplierId], references: [id], onDelete: NoAction)
   purchase    SupplierPurchase?           @relation(fields: [purchaseId], references: [id])
   allocations SupplierPaymentAllocation[]
   ledger      SupplierLedgerEntry[]
@@ -1436,8 +1433,8 @@ model SupplierPaymentAllocation {
   voidReason   String?   @map("void_reason")
 
   tenant     Tenant                    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  supplier   DineSupplier              @relation(fields: [supplierId], references: [id])
-  purchase   SupplierPurchase          @relation(fields: [purchaseId], references: [id])
+  supplier   DineSupplier              @relation(fields: [supplierId], references: [id], onDelete: NoAction)
+  purchase   SupplierPurchase          @relation(fields: [purchaseId], references: [id], onDelete: NoAction)
   payment    SupplierPayment?          @relation(fields: [paymentId], references: [id])
   adjustment SupplierCreditAdjustment? @relation(fields: [adjustmentId], references: [id])
 
@@ -1471,7 +1468,7 @@ model SupplierLedgerEntry {
   createdAt    DateTime @default(now()) @map("created_at")
 
   tenant     Tenant                    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  supplier   DineSupplier              @relation(fields: [supplierId], references: [id])
+  supplier   DineSupplier              @relation(fields: [supplierId], references: [id], onDelete: NoAction)
   purchase   SupplierPurchase?         @relation(fields: [purchaseId], references: [id])
   payment    SupplierPayment?          @relation(fields: [paymentId], references: [id])
   adjustment SupplierCreditAdjustment? @relation(fields: [adjustmentId], references: [id])
@@ -1568,7 +1565,7 @@ model StayRoom {
 
   tenant       Tenant                  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   branch       Branch                  @relation(fields: [branchId], references: [id], onDelete: Cascade)
-  roomType     StayRoomType            @relation(fields: [roomTypeId], references: [id])
+  roomType     StayRoomType            @relation(fields: [roomTypeId], references: [id], onDelete: NoAction)
   reservations StayReservation[]
   hkTasks      StayHousekeepingTask[]
   maintenance  StayMaintenanceRecord[]
@@ -1630,8 +1627,8 @@ model StayReservation {
 
   tenant   Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   branch   Branch             @relation(fields: [branchId], references: [id], onDelete: Cascade)
-  guest    StayGuest          @relation(fields: [guestId], references: [id])
-  roomType StayRoomType       @relation(fields: [roomTypeId], references: [id])
+  guest    StayGuest          @relation(fields: [guestId], references: [id], onDelete: NoAction)
+  roomType StayRoomType       @relation(fields: [roomTypeId], references: [id], onDelete: NoAction)
   room     StayRoom?          @relation(fields: [roomId], references: [id], onDelete: SetNull)
   charges  StayFolioCharge[]
   payments StayFolioPayment[]
@@ -1985,7 +1982,7 @@ model BillSaleItem {
 
   tenant  Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   sale    BillSale    @relation(fields: [saleId], references: [id], onDelete: Cascade)
-  product BillProduct? @relation(fields: [productId], references: [id], onDelete: Restrict)
+  product BillProduct? @relation(fields: [productId], references: [id], onDelete: NoAction)
 
   @@index([saleId])
   @@map("bill_sale_items")
@@ -2042,7 +2039,7 @@ model BillPurchaseItem {
 
   tenant   Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   purchase BillPurchase @relation(fields: [purchaseId], references: [id], onDelete: Cascade)
-  product  BillProduct  @relation(fields: [productId], references: [id])
+  product  BillProduct  @relation(fields: [productId], references: [id], onDelete: NoAction)
 
   @@map("bill_purchase_items")
 }

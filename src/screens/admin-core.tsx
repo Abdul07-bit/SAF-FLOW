@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, CheckCircle2, ImageUp, Pencil, Plus, PlusCircle, RefreshCw, XCircle } from "lucide-react";
 import { BUSINESS_CATEGORIES, BUSINESS_TYPES, PRODUCTS, PRODUCT_CODES, businessType, type ProductCode } from "@/config/catalog";
@@ -562,10 +563,12 @@ const PROFILE_FIELDS = {
 };
 
 export function AdminBusinessDetail({ id }: { id: string }) {
+  const router = useRouter();
   const b = useApi<any>(`/admin/businesses/${id}`);
   const [tab, setTab] = useState<DetailTab>("overview");
   const [editing, setEditing] = useState(false);
   const [suspending, setSuspending] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [adding, setAdding] = useState(false);
   const [invoicing, setInvoicing] = useState(false);
   const [paying, setPaying] = useState<any | null>(null);
@@ -607,7 +610,10 @@ export function AdminBusinessDetail({ id }: { id: string }) {
                 description={<span className="flex flex-wrap items-center gap-2"><span className="font-mono">{d.code}</span><StatusBadge value={d.status} />{businessType(biz.category).label}<span>- added {fmtDate(d.createdAt)}</span></span>}
                 actions={d.status === "ACTIVE"
                   ? <Button variant="danger" onClick={() => setSuspending(true)}>Suspend business</Button>
-                  : <Button variant="primary" loading={busy} onClick={() => run(async () => { await api(`/admin/businesses/${id}/status`, { body: { status: "ACTIVE" } }); await b.reload(); }, "Business activated")}>Activate business</Button>}
+                  : <>
+                      <Button variant="primary" loading={busy} onClick={() => run(async () => { await api(`/admin/businesses/${id}/status`, { body: { status: "ACTIVE" } }); await b.reload(); }, "Business activated")}>Activate business</Button>
+                      {d.canDelete && <Button variant="danger" onClick={() => setDeleting(true)}>Delete business</Button>}
+                    </>}
               />
               {d.status === "SUSPENDED" && <div className="mb-4"><Notice tone="bad" title="This business is suspended">{d.suspendedReason || "No reason recorded."} Nobody from this business can sign in to any SAF product.</Notice></div>}
 
@@ -750,6 +756,15 @@ export function AdminBusinessDetail({ id }: { id: string }) {
                 intro={<Notice tone="warn">All users of this business are signed out and cannot sign in to any SAF product until it is activated again. No data is deleted.</Notice>}
                 fields={{ reason: f.textarea("Reason", { max: 300 }) }}
                 onSubmit={async (v) => { await api(`/admin/businesses/${id}/status`, { body: clean({ status: "SUSPENDED", reason: v.reason }) }); toast("Business suspended"); await b.reload(); }} />
+
+              <FormModal open={deleting && d.canDelete} title={`Delete ${biz.name ?? d.code}`} submitLabel="Delete business" danger onClose={() => setDeleting(false)}
+                intro={<Notice tone="bad">This permanently deletes the business, its user accounts, and its records in SAF Flow. Enter <strong>{d.code}</strong> to confirm.</Notice>}
+                fields={{ code: f.text("Business code", { required: true, max: 100 }) }}
+                onSubmit={async (v) => {
+                  await api(`/admin/businesses/${id}`, { method: "DELETE", body: { code: v.code } });
+                  toast("Business deleted");
+                  router.replace("/admin/businesses");
+                }} />
 
               <FormModal open={adding} title="Activate another product" submitLabel="Activate" size="lg" onClose={() => setAdding(false)}
                 intro={<p className="text-sm text-slate-600">The manager account gets access automatically. Leave the setup fee and expiry empty to use the plan defaults.</p>}

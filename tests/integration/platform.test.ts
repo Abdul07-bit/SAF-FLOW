@@ -220,6 +220,44 @@ describe("plan entitlements & role permissions (enforced by the API)", () => {
     expectError(await api("GET", "/dine/dashboard", { cookie: again }), 403, "TENANT_SUSPENDED");
   });
 
+  it("deletes only suspended businesses after code confirmation and preserves their audit trail", async () => {
+    const biz = await createBusiness([{ productCode: "bill", tier: "GROWTH" }, { productCode: "dine", tier: "GROWTH" }]);
+    const path = `/admin/businesses/${biz.tenantId}`;
+    const remove = (code: string) => api("DELETE", path, { cookie: biz.admin, body: { code } });
+    expectError(await remove(biz.code), 409);
+
+    const product = await api("POST", "/bill/products", {
+      cookie: biz.manager, body: { name: "Sample item", sku: "DELETE-TEST", price: 1000, openingStock: 2 },
+    });
+    expect(product.status, JSON.stringify(product.body)).toBe(201);
+    const sale = await api("POST", "/bill/sales", {
+      cookie: biz.manager, body: { items: [{ productId: product.body.id, qty: 1 }], paymentMethod: "CASH" },
+    });
+    expect(sale.status, JSON.stringify(sale.body)).toBe(201);
+    const supplier = await api("POST", "/dine/payables/suppliers", {
+      cookie: biz.manager, body: { name: "Sample supplier", category: "CHICKEN" },
+    });
+    expect(supplier.status, JSON.stringify(supplier.body)).toBe(201);
+    const purchase = await api("POST", "/dine/payables/purchases", {
+      cookie: biz.manager, body: {
+        supplierId: supplier.body.id, amountPaid: 500, paymentMethod: "CASH",
+        items: [{ productName: "Chicken", quantity: "1", unit: "KG", rate: 1000 }],
+      },
+    });
+    expect(purchase.status, JSON.stringify(purchase.body)).toBe(201);
+    const suspension = await api("POST", `${path}/status`, { cookie: biz.admin, body: { status: "SUSPENDED" } });
+    expect(suspension.status).toBe(200);
+    expect((await api("GET", path, { cookie: biz.admin })).body.canDelete).toBe(true);
+    expectError(await remove("WRONG-CODE"), 400);
+    const deletion = await remove(biz.code);
+    expect(deletion.status, JSON.stringify(deletion.body)).toBe(200);
+    expectError(await api("GET", path, { cookie: biz.admin }), 404);
+    const logs = await api("GET", `/admin/audit-logs?tenantId=${biz.tenantId}`, { cookie: biz.admin });
+    expect(logs.body.items.map((entry: { action: string }) => entry.action)).toEqual(
+      expect.arrayContaining(["admin.business.suspend", "admin.business.delete"]),
+    );
+  });
+
   it("access denials are written to the audit log", async () => {
     const biz = await createBusiness([{ productCode: "dine", tier: "BASIC" }]);
     await api("GET", "/dine/analytics", { cookie: biz.manager });
