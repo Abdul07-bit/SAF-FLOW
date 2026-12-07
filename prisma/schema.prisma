@@ -847,6 +847,8 @@ model EmployeeProfile {
   address          String?
   bloodGroup       String?        @map("blood_group")
   emergencyContact String?        @map("emergency_contact")
+  emergencyContactName String?    @map("emergency_contact_name")
+  emergencyContactRelationship String? @map("emergency_contact_relationship")
   shiftStart       String?        @map("shift_start")
   shiftEnd         String?        @map("shift_end")
   dateOfJoining    DateTime?      @map("date_of_joining") @db.Date
@@ -1897,6 +1899,9 @@ model BillCustomer {
   phone     String
   email     String?
   address   String?
+  place     String?
+  entryDate DateTime? @map("entry_date") @db.Date
+  purchaseHistory String? @map("purchase_history")
   gstin     String?
   whatsappOffers Boolean @default(false) @map("whatsapp_offers")
   notes     String?

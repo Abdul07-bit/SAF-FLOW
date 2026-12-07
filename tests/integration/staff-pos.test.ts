@@ -7,9 +7,21 @@ describe("Personal shifts and one-time POS items", () => {
     const { manager } = await createBusiness([{ productCode: "bill", tier: "GROWTH" }]);
     const employee = await api("POST", "/bill/staff/employees", {
       cookie: manager,
-      body: { fullName: "Night Cashier", designation: "Cashier", shiftStart: "22:00", shiftEnd: "06:00" },
+      body: {
+        fullName: "Night Cashier", designation: "Cashier", shiftStart: "22:00", shiftEnd: "06:00",
+        emergencyContact: "9800012345", emergencyContactName: "Meera", emergencyContactRelationship: "Sister",
+      },
     });
     expect(employee.status, JSON.stringify(employee.body)).toBe(201);
+    const edit = await api("PATCH", `/bill/staff/employees/${employee.body.id}`, {
+      cookie: manager, body: { emergencyContactRelationship: "Spouse" },
+    });
+    expect(edit.status).toBe(200);
+    const employees = await api("GET", "/bill/staff/employees", { cookie: manager });
+    expect(employees.body.items).toContainEqual(expect.objectContaining({
+      id: employee.body.id, emergencyContact: "9800012345",
+      emergencyContactName: "Meera", emergencyContactRelationship: "Spouse",
+    }));
     const date = todayIST();
     const attendance = await api("POST", "/bill/staff/attendance/mark", {
       cookie: manager,
@@ -26,6 +38,18 @@ describe("Personal shifts and one-time POS items", () => {
 
   it("bills a one-time service and removes its loyalty point on void", async () => {
     const { manager } = await createBusiness([{ productCode: "bill", tier: "GROWTH" }]);
+    const customer = await api("POST", "/bill/customers", {
+      cookie: manager,
+      body: {
+        name: "Anu", phone: "9800011111", entryDate: "2026-12-01",
+        place: "Kochi", purchaseHistory: "Bought a phone case before joining the billing system.",
+      },
+    });
+    expect(customer.status, JSON.stringify(customer.body)).toBe(201);
+    const edit = await api("PATCH", `/bill/customers/${customer.body.id}`, {
+      cookie: manager, body: { place: "Ernakulam" },
+    });
+    expect(edit.status).toBe(200);
     const sale = await api("POST", "/bill/sales", {
       cookie: manager,
       body: {
@@ -38,7 +62,13 @@ describe("Personal shifts and one-time POS items", () => {
     expect(sale.body).toMatchObject({ total: 5000, items: [{ name: "Gift wrapping", productId: null }] });
     const historyPath = `/bill/customers/${sale.body.customer.id}/history`;
     const history = await api("GET", historyPath, { cookie: manager });
-    expect(history.body).toMatchObject({ loyaltyPoints: 1, promotionUrl: expect.stringContaining("https://wa.me/") });
+    expect(history.body).toMatchObject({
+      customer: {
+        id: customer.body.id, place: "Ernakulam", entryDate: "2026-12-01T00:00:00.000Z",
+        purchaseHistory: "Bought a phone case before joining the billing system.",
+      },
+      loyaltyPoints: 1, promotionUrl: expect.stringContaining("https://wa.me/"),
+    });
     const voided = await api("POST", `/bill/sales/${sale.body.id}/void`, { cookie: manager, body: { reason: "Billing correction" } });
     expect(voided.status, JSON.stringify(voided.body)).toBe(200);
     expect((await api("GET", historyPath, { cookie: manager })).body.loyaltyPoints).toBe(0);

@@ -242,6 +242,8 @@ const EMPLOYEE_FIELDS = {
   shiftStart: f.time("Personal shift start"),
   shiftEnd: f.time("Personal shift end"),
   emergencyContact: f.text("Emergency contact", { max: 100 }),
+  emergencyContactName: f.text("Emergency contact name", { max: 100 }),
+  emergencyContactRelationship: f.text("Emergency contact relationship", { max: 60 }),
   userId: f.ref("Linked login", "/:product/staff/linkable-users", "username", { help: "Lets this person check in and out themselves." }),
   address: f.textarea("Address", { max: 300 }),
 };

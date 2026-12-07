@@ -261,7 +261,10 @@ export const billCustomers: ResourceDef = {
     email: f.email("Email"),
     gstin: f.text("GSTIN", { max: 20 }),
     whatsappOffers: f.bool("Customer agreed to WhatsApp offers"),
+    entryDate: f.date("Entry date"),
+    place: f.text("Place", { max: 100 }),
     address: f.textarea("Address", { max: 300 }),
+    purchaseHistory: f.textarea("Purchase history", { max: 2000, help: "Record past purchases made outside this billing system." }),
     notes: f.textarea("Notes", { max: 300 }),
   },
   columns: [

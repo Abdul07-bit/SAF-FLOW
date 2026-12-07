@@ -365,6 +365,12 @@ function CustomerHistory({ customer, onClose }: { customer: any; onClose: () => 
               <StatTile label="Bought on credit" value={formatINR(d.creditOutstanding, { whole: true })} tone={d.creditOutstanding ? "warn" : undefined} />
             </KpiRow>
             {d.promotionUrl && <a className="mb-3 inline-block text-sm font-medium text-brand underline" href={d.promotionUrl} target="_blank" rel="noreferrer">Draft WhatsApp promotion</a>}
+            {d.customer.purchaseHistory && (
+              <div className="mb-4">
+                <h3 className="mb-1 text-sm font-semibold">Manually recorded purchases</h3>
+                <p className="whitespace-pre-wrap break-words text-sm">{d.customer.purchaseHistory}</p>
+              </div>
+            )}
             <DataTable dense rows={d.sales} rowKey={(r: any) => r.id} empty={<Empty title="No purchases yet" />}
               columns={[
                 { key: "i", label: "Invoice", render: (r: any) => <a className="font-mono text-[13px] text-brand underline" href={`/invoice/bill/${r.publicToken}`} target="_blank" rel="noreferrer">{r.invoiceNo}</a> },

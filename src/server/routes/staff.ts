@@ -65,6 +65,8 @@ const employeeBody = z.object({
   address: z.string().trim().max(300).nullable().optional(),
   bloodGroup: z.string().trim().max(5).nullable().optional(),
   emergencyContact: z.string().trim().max(100).nullable().optional(),
+  emergencyContactName: z.string().trim().max(100).nullable().optional(),
+  emergencyContactRelationship: z.string().trim().max(60).nullable().optional(),
   shiftStart: clockTime.nullable().optional(),
   shiftEnd: clockTime.nullable().optional(),
   dateOfJoining: isoDate.nullable().optional(),
